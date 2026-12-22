@@ -18,9 +18,7 @@ const MAXIMUM_AMOUNT_OF_CHARACTERS: u16 = 1100;
 const DROPLETS_MOVE_PERIOD: u64 = 90; //90
 const ROUGH_LENGTH_OF_A_DROPLET: i16 = 15;
 const DROPLETS_LENGTH_DEVIATION: i16 = 4; //Don't declare this value to be greater or equal than ROUGH_LENGTH_OF_A_DROPLET / 2
-const DROPLETS_FADE_PERIOD: f32 = 0.03; //Alpha value decrease per frame
-//Assumed frames per second, used to estimate how long the fade-out of a character takes
-const ASSUMED_FRAMES_PER_SECOND: f32 = 60.0;
+const DROPLETS_FADE_PER_SECOND: f32 = 1.8; //Alpha value decrease per second (1.8 = fully faded after ~0.55 s)
 //How many random cells are tried before giving up on spawning a droplet in this frame
 const FREE_CELL_SEARCH_ATTEMPTS: u32 = 50;
 
@@ -135,11 +133,11 @@ fn toggle_fullscreen(
     }
 }
 
-//Estimated lifetime of one droplet in seconds: growth phase (one step per move period) plus fade-out of the last character.
-//This is an estimate, the fade part depends on the framerate.
+//Lifetime of one droplet in seconds: growth phase (one step per move period) plus fade-out of the last character.
+//The fade is time-based, so this does not depend on the framerate.
 fn estimate_droplet_lifetime_in_seconds() -> f32 {
     let growth_phase = ROUGH_LENGTH_OF_A_DROPLET as f32 * DROPLETS_MOVE_PERIOD as f32 / 1000.0;
-    let fade_phase = (1.0 / DROPLETS_FADE_PERIOD) / ASSUMED_FRAMES_PER_SECOND;
+    let fade_phase = 1.0 / DROPLETS_FADE_PER_SECOND;
     growth_phase + fade_phase
 }
 
@@ -221,8 +219,11 @@ fn move_droplets(
 
 fn fade_droplets(
     mut commands: Commands,
+    time: Res<Time>,
     mut droplets_query: Query<(Entity, &mut Text, &mut Character), With<Character>>,
 ) {
+    let fade_step = DROPLETS_FADE_PER_SECOND * time.delta_seconds();
+
     for (entity, mut text, character) in droplets_query.iter_mut() {
         if character.is_in_the_trail {
             if text.sections[0].style.color.is_fully_transparent() {
@@ -232,7 +233,7 @@ fn fade_droplets(
             } else {
                 let current_opacity = text.sections[0].style.color.alpha();
                 
-                text.sections[0].style.color.set_alpha(current_opacity - DROPLETS_FADE_PERIOD);
+                text.sections[0].style.color.set_alpha((current_opacity - fade_step).max(0.0));
             }
         }
     }
