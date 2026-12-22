@@ -14,6 +14,9 @@ const AMOUNT_OF_COLUMNS: u16 = 60;
 const FONT_FILE : &str = "NotoSansJP-SemiBold.ttf";
 const MONITORING_WINDOW_SIZE_FREQUENCY_IN_HZ: f64 = 1.0;
 const MAXIMUM_AMOUNT_OF_CHARACTERS: u16 = 300;
+//Fraction of MAXIMUM_AMOUNT_OF_CHARACTERS at which the spawn rate starts to be throttled linearly down to zero.
+//Without this, all droplets start in one burst when the cap is hit, die at the same time and the rain comes in waves.
+const SPAWN_THROTTLE_START_FRACTION: f32 = 0.9;
 //Time in milliseconds
 const DROPLETS_SPAWN_PERIOD: u64 = 3;
 const DROPLETS_MOVE_PERIOD: u64 = 90; //90
@@ -134,6 +137,22 @@ fn toggle_fullscreen(
     }
 }
 
+//Returns a factor between 0.0 and 1.0 that scales the spawn rate depending on how full the character budget is.
+//1.0 below SPAWN_THROTTLE_START_FRACTION of the cap, falling linearly to 0.0 at the cap.
+fn get_spawn_rate_factor(current_amount_of_characters: u64) -> f32 {
+    let maximum = MAXIMUM_AMOUNT_OF_CHARACTERS as f32;
+    let throttle_start = maximum * SPAWN_THROTTLE_START_FRACTION;
+    let current = current_amount_of_characters as f32;
+
+    if current <= throttle_start {
+        1.0
+    } else if current >= maximum {
+        0.0
+    } else {
+        (maximum - current) / (maximum - throttle_start)
+    }
+}
+
 fn spawn_droplet(
     mut commands: Commands,
     query_character: Query<&Character>,
@@ -142,8 +161,11 @@ fn spawn_droplet(
 ) {
     //on_timer would run this system at most once per frame, so the spawn rate was capped by the framerate.
     //Instead, accumulate the elapsed time and spawn as many droplets as are due.
+    //The accumulated time is scaled by the fill level of the character budget, so the spawn rate
+    //fades out smoothly near the cap instead of hitting a wall.
     let spawn_period = DROPLETS_SPAWN_PERIOD as f32 / 1000.0;
-    accumulator.0 += time.delta_seconds();
+    let rate_factor = get_spawn_rate_factor(*CHARACTERS_COUNTER.read().unwrap());
+    accumulator.0 += time.delta_seconds() * rate_factor;
     let droplets_to_spawn = (accumulator.0 / spawn_period) as u32;
     accumulator.0 -= droplets_to_spawn as f32 * spawn_period;
 
@@ -166,7 +188,7 @@ fn spawn_droplet(
     let mut thread_rng = rand::thread_rng();
 
     for _ in 0..droplets_to_spawn {
-        //Don't start a droplet if the maximum amount of characters has been reached
+        //Hard safety net: never start a droplet if the maximum amount of characters has been reached
         if *CHARACTERS_COUNTER.read().unwrap() >= MAXIMUM_AMOUNT_OF_CHARACTERS as u64 {
             //Don't build up a backlog while at the cap
             accumulator.0 = 0.0;
