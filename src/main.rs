@@ -21,6 +21,9 @@ const DROPLETS_LENGTH_DEVIATION: i16 = 4; //Don't declare this value to be great
 const DROPLETS_FADE_PER_SECOND: f32 = 1.8; //Alpha value decrease per second (1.8 = fully faded after ~0.55 s)
 //How many random cells are tried before giving up on spawning a droplet in this frame
 const FREE_CELL_SEARCH_ATTEMPTS: u32 = 50;
+//Colors, channels in the range 0.0..=1.0
+const HEAD_COLOR: Color = Color::srgba(0.8, 1.0, 0.8, 1.0);
+const TRAIL_COLOR: Color = Color::srgba(0.0, 1.0, 0.0, 1.0);
 
 static WINDOW_WIDTH: Lazy<Arc<RwLock<u32>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
 static WINDOW_HEIGHT: Lazy<Arc<RwLock<u32>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
@@ -72,7 +75,7 @@ fn setup(
     *text_style_guard = TextStyle {
         font: asset_server.load(FONT_FILE),
         font_size: 100.0,
-        color: Color::srgba(30.0, 255.0, 30.0, 1.0),
+        color: HEAD_COLOR,
     };
     drop(text_style_guard);
 
@@ -212,7 +215,7 @@ fn move_droplets(
             }
 
             character.is_in_the_trail = true;
-            text.sections[0].style.color = Color::srgba(0.0, 255.0, 0.0, 1.0);
+            text.sections[0].style.color = TRAIL_COLOR;
         }
     }
 }
