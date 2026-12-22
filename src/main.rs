@@ -27,7 +27,6 @@ static WINDOW_WIDTH: Lazy<Arc<RwLock<u32>>> = Lazy::new(|| Arc::new(RwLock::new(
 static WINDOW_HEIGHT: Lazy<Arc<RwLock<u32>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
 static CELL_DIMENSION: Lazy<Arc<RwLock<f32>>> = Lazy::new(|| Arc::new(RwLock::new(0.0)));
 static AMOUNT_OF_ROWS: Lazy<Arc<RwLock<u16>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
-static DROPLETS_COUNTER: Lazy<Arc<RwLock<u8>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
 static CHARACTERS_COUNTER: Lazy<Arc<RwLock<u64>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
 static TEXT_STYLE: Lazy<Arc<RwLock<TextStyle>>> = Lazy::new(|| Arc::new(RwLock::new(TextStyle::default())));
 
@@ -87,8 +86,6 @@ fn reset_screen(commands: Commands, droplets_query: Query<Entity, With<Character
     *CELL_DIMENSION.write().unwrap() = cell_dimension;
     *AMOUNT_OF_ROWS.write().unwrap() = (*WINDOW_HEIGHT.read().unwrap() as f32 / cell_dimension) as u16;
     TEXT_STYLE.write().unwrap().font_size = cell_dimension;
-
-    *DROPLETS_COUNTER.write().unwrap() = 0;
 
     despawn_droplets(commands,droplets_query);
 
