@@ -320,10 +320,11 @@ fn translate_row_to_y(row: u16) -> f32 {
 
 fn get_random_char() -> char {
     let mut thread_rng = rand::thread_rng();
-    let char_ranges = [
-        (0x30A0..=0x30FF).filter_map(char::from_u32).collect::<Vec<_>>(),
-        ('0'..='9').collect::<Vec<_>>(),
-    ];
-    let selected_range = &char_ranges[thread_rng.gen_range(0..char_ranges.len())];
-    selected_range[thread_rng.gen_range(0..selected_range.len())]
+
+    //50 % digits, 50 % Katakana block (U+30A0..=U+30FF), all of which are valid scalar values
+    if thread_rng.gen_bool(0.5) {
+        char::from_digit(thread_rng.gen_range(0..10), 10).unwrap()
+    } else {
+        char::from_u32(thread_rng.gen_range(0x30A0..=0x30FF)).unwrap()
+    }
 }
