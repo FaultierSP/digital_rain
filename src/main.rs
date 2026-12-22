@@ -1,4 +1,5 @@
 use once_cell::sync::Lazy;
+use std::collections::HashSet;
 use std::sync::{Arc,RwLock};
 use rand::Rng;
 use bevy::prelude::*;
@@ -19,7 +20,8 @@ const DROPLETS_MOVE_PERIOD: u64 = 90; //90
 const ROUGH_LENGTH_OF_A_DROPLET: i16 = 15;
 const DROPLETS_LENGTH_DEVIATION: i16 = 4; //Don't declare this value to be greater or equal than ROUGH_LENGTH_OF_A_DROPLET / 2
 const DROPLETS_FADE_PERIOD: f32 = 0.03; //Alpha value decrease per frame
-
+//How many random cells are tried before giving up on spawning a droplet in this frame
+const FREE_CELL_SEARCH_ATTEMPTS: u32 = 50;
 
 static WINDOW_WIDTH: Lazy<Arc<RwLock<u32>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
 static WINDOW_HEIGHT: Lazy<Arc<RwLock<u32>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
@@ -37,6 +39,10 @@ struct Character {
     remaining_spawns: u8,
 }
 
+//Accumulates elapsed time so that more than one droplet can be spawned per frame
+#[derive(Resource, Default)]
+struct SpawnAccumulator(f32);
+
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -47,10 +53,11 @@ fn main() {
             }),
             ..Default::default()
         }))
+        .init_resource::<SpawnAccumulator>()
         .add_systems(Startup,setup)
         .add_systems(FixedUpdate, monitor_window_size)
         .add_systems(Update, toggle_fullscreen)
-        .add_systems(Update, spawn_droplet.run_if(on_timer(Duration::from_millis(DROPLETS_SPAWN_PERIOD))))
+        .add_systems(Update, spawn_droplet)
         .add_systems(Update, move_droplets.run_if(on_timer(Duration::from_millis(DROPLETS_MOVE_PERIOD))))
         .insert_resource(Time::<Fixed>::from_hz(MONITORING_WINDOW_SIZE_FREQUENCY_IN_HZ))
         .add_systems(Update, fade_droplets)
@@ -133,23 +140,54 @@ fn toggle_fullscreen(
 fn spawn_droplet(
     mut commands: Commands,
     query_character: Query<&Character>,
+    time: Res<Time>,
+    mut accumulator: ResMut<SpawnAccumulator>,
 ) {
-    //Spawn first character
-    let mut thread_rng = rand::thread_rng();
+    //on_timer would run this system at most once per frame, so the spawn rate was capped by the framerate.
+    //Instead, accumulate the elapsed time and spawn as many droplets as are due.
+    let spawn_period = DROPLETS_SPAWN_PERIOD as f32 / 1000.0;
+    accumulator.0 += time.delta_seconds();
+    let droplets_to_spawn = (accumulator.0 / spawn_period) as u32;
+    accumulator.0 -= droplets_to_spawn as f32 * spawn_period;
 
-    let (column_index, row_index) = get_coordinates_of_a_free_cell(query_character, &mut thread_rng);
-
-    //Don't start a droplet if the maximum amount of characters has been reached
-    if *CHARACTERS_COUNTER.read().unwrap() >= MAXIMUM_AMOUNT_OF_CHARACTERS as u64 {
-        //info!("Maximum amount of characters has been reached");
-
+    if droplets_to_spawn == 0 {
         return;
     }
 
-    let length_deviation = thread_rng.gen_range(-DROPLETS_LENGTH_DEVIATION..DROPLETS_LENGTH_DEVIATION);
-    let length_of_the_droplet = ROUGH_LENGTH_OF_A_DROPLET + length_deviation;
-    
-    spawn_character(&mut commands, column_index, row_index,length_of_the_droplet as u8);
+    let amount_of_rows = *AMOUNT_OF_ROWS.read().unwrap();
+    if amount_of_rows == 0 {
+        //gen_range(0..0) would panic (e.g. minimized window)
+        return;
+    }
+
+    //Build the set of occupied cells once per frame instead of iterating all characters per attempt
+    let mut occupied_cells: HashSet<(u16, u16)> = query_character
+        .iter()
+        .map(|character| (character.column, character.row))
+        .collect();
+
+    let mut thread_rng = rand::thread_rng();
+
+    for _ in 0..droplets_to_spawn {
+        //Don't start a droplet if the maximum amount of characters has been reached
+        if *CHARACTERS_COUNTER.read().unwrap() >= MAXIMUM_AMOUNT_OF_CHARACTERS as u64 {
+            //Don't build up a backlog while at the cap
+            accumulator.0 = 0.0;
+            return;
+        }
+
+        let Some((column_index, row_index)) =
+            get_coordinates_of_a_free_cell(&occupied_cells, amount_of_rows, &mut thread_rng)
+        else {
+            return;
+        };
+        occupied_cells.insert((column_index, row_index));
+
+        let length_deviation = thread_rng.gen_range(-DROPLETS_LENGTH_DEVIATION..DROPLETS_LENGTH_DEVIATION);
+        let length_of_the_droplet = ROUGH_LENGTH_OF_A_DROPLET + length_deviation;
+
+        spawn_character(&mut commands, column_index, row_index, length_of_the_droplet as u8);
+    }
 }
 
 fn move_droplets(
@@ -221,18 +259,16 @@ fn spawn_character(
 }
 
 fn increase_characters_counter_by_one() {
-    let current_amount_of_characters = *CHARACTERS_COUNTER.read().unwrap();
-
-    if current_amount_of_characters < MAXIMUM_AMOUNT_OF_CHARACTERS as u64 {
-        *CHARACTERS_COUNTER.write().unwrap() = current_amount_of_characters + 1;
-    }
+    //Always count every spawned character. The cap is enforced in spawn_droplet only;
+    //clamping here made the counter drift below the real amount of entities.
+    *CHARACTERS_COUNTER.write().unwrap() += 1;
 }
 
 fn decrease_characters_counter_by_one() {
-    let current_amount_of_characters = *CHARACTERS_COUNTER.read().unwrap();
+    let mut counter = CHARACTERS_COUNTER.write().unwrap();
 
-    if current_amount_of_characters > 0 {
-        *CHARACTERS_COUNTER.write().unwrap() = current_amount_of_characters - 1;
+    if *counter > 0 {
+        *counter -= 1;
     }
 }
 
@@ -245,17 +281,18 @@ fn despawn_droplets(mut commands: Commands, query: Query<Entity, With<Character>
 }
 
 fn get_coordinates_of_a_free_cell(
-    query_character: Query<&Character>,
+    occupied_cells: &HashSet<(u16, u16)>,
+    amount_of_rows: u16,
     thread_rng: &mut rand::rngs::ThreadRng,
-) -> (u16, u16) {
-    loop {
-        let column_index = thread_rng.gen_range(0..AMOUNT_OF_COLUMNS);
-        let row_index = thread_rng.gen_range(0..*AMOUNT_OF_ROWS.read().unwrap());
-
-        if !query_character.iter().any(|cell| cell.column == column_index && cell.row == row_index) {
-            return (column_index, row_index);
-        }
-    }
+) -> Option<(u16, u16)> {
+    //Bounded number of attempts instead of an endless loop when the grid is (nearly) full
+    (0..FREE_CELL_SEARCH_ATTEMPTS).find_map(|_| {
+        let cell = (
+            thread_rng.gen_range(0..AMOUNT_OF_COLUMNS),
+            thread_rng.gen_range(0..amount_of_rows),
+        );
+        (!occupied_cells.contains(&cell)).then_some(cell)
+    })
 }
 
 fn translate_column_to_x(column: u16) -> f32 {
