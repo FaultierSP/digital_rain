@@ -14,15 +14,13 @@ const AMOUNT_OF_COLUMNS: u16 = 60;
 const FONT_FILE : &str = "NotoSansJP-SemiBold.ttf";
 const MONITORING_WINDOW_SIZE_FREQUENCY_IN_HZ: f64 = 1.0;
 const MAXIMUM_AMOUNT_OF_CHARACTERS: u16 = 300;
-//Fraction of MAXIMUM_AMOUNT_OF_CHARACTERS at which the spawn rate starts to be throttled linearly down to zero.
-//Without this, all droplets start in one burst when the cap is hit, die at the same time and the rain comes in waves.
-const SPAWN_THROTTLE_START_FRACTION: f32 = 0.9;
 //Time in milliseconds
-const DROPLETS_SPAWN_PERIOD: u64 = 3;
 const DROPLETS_MOVE_PERIOD: u64 = 90; //90
 const ROUGH_LENGTH_OF_A_DROPLET: i16 = 15;
 const DROPLETS_LENGTH_DEVIATION: i16 = 4; //Don't declare this value to be greater or equal than ROUGH_LENGTH_OF_A_DROPLET / 2
 const DROPLETS_FADE_PERIOD: f32 = 0.03; //Alpha value decrease per frame
+//Assumed frames per second, used to estimate how long the fade-out of a character takes
+const ASSUMED_FRAMES_PER_SECOND: f32 = 60.0;
 //How many random cells are tried before giving up on spawning a droplet in this frame
 const FREE_CELL_SEARCH_ATTEMPTS: u32 = 50;
 
@@ -137,20 +135,20 @@ fn toggle_fullscreen(
     }
 }
 
-//Returns a factor between 0.0 and 1.0 that scales the spawn rate depending on how full the character budget is.
-//1.0 below SPAWN_THROTTLE_START_FRACTION of the cap, falling linearly to 0.0 at the cap.
-fn get_spawn_rate_factor(current_amount_of_characters: u64) -> f32 {
-    let maximum = MAXIMUM_AMOUNT_OF_CHARACTERS as f32;
-    let throttle_start = maximum * SPAWN_THROTTLE_START_FRACTION;
-    let current = current_amount_of_characters as f32;
+//Estimated lifetime of one droplet in seconds: growth phase (one step per move period) plus fade-out of the last character.
+//This is an estimate, the fade part depends on the framerate.
+fn estimate_droplet_lifetime_in_seconds() -> f32 {
+    let growth_phase = ROUGH_LENGTH_OF_A_DROPLET as f32 * DROPLETS_MOVE_PERIOD as f32 / 1000.0;
+    let fade_phase = (1.0 / DROPLETS_FADE_PERIOD) / ASSUMED_FRAMES_PER_SECOND;
+    growth_phase + fade_phase
+}
 
-    if current <= throttle_start {
-        1.0
-    } else if current >= maximum {
-        0.0
-    } else {
-        (maximum - current) / (maximum - throttle_start)
-    }
+//Little's law: characters in the system = spawn rate * lifetime per droplet (in characters).
+//Solving for the spawn rate at the cap gives a steady state that does not fill up and drain in waves.
+fn get_spawn_rate_in_droplets_per_second() -> f32 {
+    let average_droplet_length = ROUGH_LENGTH_OF_A_DROPLET as f32;
+    let droplets_in_the_cap = MAXIMUM_AMOUNT_OF_CHARACTERS as f32 / average_droplet_length;
+    droplets_in_the_cap / estimate_droplet_lifetime_in_seconds()
 }
 
 fn spawn_droplet(
@@ -159,15 +157,10 @@ fn spawn_droplet(
     time: Res<Time>,
     mut accumulator: ResMut<SpawnAccumulator>,
 ) {
-    //on_timer would run this system at most once per frame, so the spawn rate was capped by the framerate.
-    //Instead, accumulate the elapsed time and spawn as many droplets as are due.
-    //The accumulated time is scaled by the fill level of the character budget, so the spawn rate
-    //fades out smoothly near the cap instead of hitting a wall.
-    let spawn_period = DROPLETS_SPAWN_PERIOD as f32 / 1000.0;
-    let rate_factor = get_spawn_rate_factor(*CHARACTERS_COUNTER.read().unwrap());
-    accumulator.0 += time.delta_seconds() * rate_factor;
-    let droplets_to_spawn = (accumulator.0 / spawn_period) as u32;
-    accumulator.0 -= droplets_to_spawn as f32 * spawn_period;
+    //Spawn at a constant rate derived from the cap, using accumulated time so more than one droplet can start per frame.
+    accumulator.0 += time.delta_seconds() * get_spawn_rate_in_droplets_per_second();
+    let droplets_to_spawn = accumulator.0 as u32;
+    accumulator.0 -= droplets_to_spawn as f32;
 
     if droplets_to_spawn == 0 {
         return;
