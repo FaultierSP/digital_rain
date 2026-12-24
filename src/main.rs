@@ -15,6 +15,8 @@ const AMOUNT_OF_COLUMNS: u16 = 60;
 const FONT_FILE : &str = "NotoSansJP-SemiBold.ttf";
 const MONITORING_WINDOW_SIZE_FREQUENCY_IN_HZ: f64 = 1.0;
 const MAXIMUM_AMOUNT_OF_CHARACTERS: u16 = 2000;
+//Share of the maximum the spawn rate aims for. The headroom keeps the hard cap from causing spawn waves.
+const TARGET_FILL_RATIO: f32 = 0.9;
 //Time in milliseconds
 const DROPLETS_MOVE_PERIOD: u64 = 90; //90
 const ROUGH_LENGTH_OF_A_DROPLET: i16 = 15;
@@ -148,20 +150,20 @@ fn toggle_fullscreen(
     }
 }
 
-//Lifetime of one droplet in seconds: growth phase (one step per move period) plus fade-out of the last character.
+//Lifetime of a single character in seconds: one move period as the head plus the fade-out in the trail.
 //The fade is time-based, so this does not depend on the framerate.
-fn estimate_droplet_lifetime_in_seconds() -> f32 {
-    let growth_phase = ROUGH_LENGTH_OF_A_DROPLET as f32 * DROPLETS_MOVE_PERIOD as f32 / 1000.0;
+fn estimate_character_lifetime_in_seconds() -> f32 {
+    let head_phase = DROPLETS_MOVE_PERIOD as f32 / 1000.0;
     let fade_phase = 1.0 / DROPLETS_FADE_PER_SECOND;
-    growth_phase + fade_phase
+    head_phase + fade_phase
 }
 
-//Little's law: characters in the system = spawn rate * lifetime per droplet (in characters).
-//Solving for the spawn rate at the cap gives a steady state that does not fill up and drain in waves.
+//Little's law: characters on screen = droplets per second * characters per droplet * lifetime of a character.
+//Solved for the droplets per second, this gives a steady state that does not fill up and drain in waves.
 fn get_spawn_rate_in_droplets_per_second() -> f32 {
+    let target_amount_of_characters = MAXIMUM_AMOUNT_OF_CHARACTERS as f32 * TARGET_FILL_RATIO;
     let average_droplet_length = ROUGH_LENGTH_OF_A_DROPLET as f32;
-    let droplets_in_the_cap = MAXIMUM_AMOUNT_OF_CHARACTERS as f32 / average_droplet_length;
-    droplets_in_the_cap / estimate_droplet_lifetime_in_seconds()
+    target_amount_of_characters / (average_droplet_length * estimate_character_lifetime_in_seconds())
 }
 
 fn spawn_droplet(
