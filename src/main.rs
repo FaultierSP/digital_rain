@@ -1,6 +1,4 @@
-use once_cell::sync::Lazy;
 use std::collections::HashSet;
-use std::sync::{Arc,RwLock};
 use std::time::Duration;
 use rand::RngExt; // verify: rand 0.10 renamed the old `Rng` extension trait to `RngExt`
 use bevy::prelude::*;
@@ -28,19 +26,39 @@ const FREE_CELL_SEARCH_ATTEMPTS: u32 = 50;
 const HEAD_COLOR: Color = Color::srgba(0.8, 1.0, 0.8, 1.0);
 const TRAIL_COLOR: Color = Color::srgba(0.0, 1.0, 0.0, 1.0);
 
-//Window size in logical pixels, the same unit the 2D camera uses
-static WINDOW_WIDTH: Lazy<Arc<RwLock<f32>>> = Lazy::new(|| Arc::new(RwLock::new(0.0)));
-static WINDOW_HEIGHT: Lazy<Arc<RwLock<f32>>> = Lazy::new(|| Arc::new(RwLock::new(0.0)));
-static CELL_DIMENSION: Lazy<Arc<RwLock<f32>>> = Lazy::new(|| Arc::new(RwLock::new(0.0)));
-static AMOUNT_OF_ROWS: Lazy<Arc<RwLock<u16>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
-static CHARACTERS_COUNTER: Lazy<Arc<RwLock<u64>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
-
 #[derive(Component)]
 struct Character {
     column: u16,
     row: u16,
     is_in_the_trail: bool,
     remaining_spawns: u8,
+}
+
+//Layout of the character grid. All sizes are in logical pixels, the same unit the 2D camera uses.
+#[derive(Resource, Default)]
+struct Grid {
+    window_width: f32,
+    window_height: f32,
+    cell_dimension: f32,
+    amount_of_rows: u16,
+}
+
+impl Grid {
+    fn resize(&mut self, window_width: f32, window_height: f32) {
+        self.window_width = window_width;
+        self.window_height = window_height;
+        self.cell_dimension = window_width / AMOUNT_OF_COLUMNS as f32;
+        //Rounded up so that a partially visible last row is filled as well
+        self.amount_of_rows = (window_height / self.cell_dimension).ceil() as u16;
+    }
+
+    fn translate_column_to_x(&self, column: u16) -> f32 {
+        column as f32 * self.cell_dimension - self.window_width / 2.0 + self.cell_dimension / 2.0
+    }
+
+    fn translate_row_to_y(&self, row: u16) -> f32 {
+        self.window_height / 2.0 - row as f32 * self.cell_dimension - self.cell_dimension / 2.0
+    }
 }
 
 //Accumulates elapsed time so that more than one droplet can be spawned per frame
@@ -64,6 +82,7 @@ fn main() {
             }),
             ..Default::default()
         }))
+        .init_resource::<Grid>()
         .init_resource::<SpawnAccumulator>()
         .init_resource::<FontSettings>()
         .add_systems(Startup,setup)
@@ -80,6 +99,7 @@ fn setup(
     window: Single<&Window, With<PrimaryWindow>>,
     mut commands: Commands,
     asset_server: Res<AssetServer>,
+    mut grid: ResMut<Grid>,
     mut font_settings: ResMut<FontSettings>,
     droplets_query: Query<Entity, With<Character>>,
 ) {
@@ -88,28 +108,17 @@ fn setup(
     font_settings.font = asset_server.load(FONT_FILE);
     font_settings.font_size = 100.0;
 
-    apply_window_size(&window, commands, droplets_query, &mut font_settings);
-}
-
-fn reset_screen(commands: Commands, droplets_query: Query<Entity, With<Character>>, font_settings: &mut FontSettings) {
-    let cell_dimension = *WINDOW_WIDTH.read().unwrap() / AMOUNT_OF_COLUMNS as f32;
-
-    *CELL_DIMENSION.write().unwrap() = cell_dimension;
-    //Rounded up so that a partially visible last row is filled as well
-    *AMOUNT_OF_ROWS.write().unwrap() = (*WINDOW_HEIGHT.read().unwrap() / cell_dimension).ceil() as u16;
-    font_settings.font_size = cell_dimension;
-
-    despawn_droplets(commands,droplets_query);
+    apply_window_size(&window, commands, droplets_query, &mut grid, &mut font_settings);
 }
 
 fn monitor_window_size(
     window: Single<&Window, With<PrimaryWindow>>,
     commands: Commands,
     droplets_query: Query<Entity, With<Character>>,
+    mut grid: ResMut<Grid>,
     mut font_settings: ResMut<FontSettings>,
 ) {
-    apply_window_size(&window, commands, droplets_query, &mut font_settings);
-    //info!("Current amount of characters: {}", *CHARACTERS_COUNTER.read().unwrap());
+    apply_window_size(&window, commands, droplets_query, &mut grid, &mut font_settings);
 }
 
 //Shared by setup and monitor_window_size (systems with Single<> can't be called like plain functions anymore)
@@ -117,24 +126,17 @@ fn apply_window_size(
     window: &Window,
     commands: Commands,
     droplets_query: Query<Entity, With<Character>>,
+    grid: &mut Grid,
     font_settings: &mut FontSettings,
 ) {
     let width = window.width();
     let height = window.height();
-    let mut size_changed = false;
 
-    if width != *WINDOW_WIDTH.read().unwrap() {
-        *WINDOW_WIDTH.write().unwrap() = width;
-        size_changed = true;
-    }
+    if width != grid.window_width || height != grid.window_height {
+        grid.resize(width, height);
+        font_settings.font_size = grid.cell_dimension;
 
-    if height != *WINDOW_HEIGHT.read().unwrap() {
-        *WINDOW_HEIGHT.write().unwrap() = height;
-        size_changed = true;
-    }
-
-    if size_changed {
-        reset_screen(commands,droplets_query,font_settings);
+        despawn_droplets(commands, droplets_query);
     }
 }
 
@@ -172,6 +174,7 @@ fn spawn_droplet(
     mut commands: Commands,
     query_character: Query<&Character>,
     time: Res<Time>,
+    grid: Res<Grid>,
     font_settings: Res<FontSettings>,
     mut accumulator: ResMut<SpawnAccumulator>,
 ) {
@@ -184,8 +187,7 @@ fn spawn_droplet(
         return;
     }
 
-    let amount_of_rows = *AMOUNT_OF_ROWS.read().unwrap();
-    if amount_of_rows == 0 {
+    if grid.amount_of_rows == 0 {
         //random_range(0..0) would panic (e.g. minimized window)
         return;
     }
@@ -196,18 +198,22 @@ fn spawn_droplet(
         .map(|character| (character.column, character.row))
         .collect();
 
+    //Not the same as occupied_cells.len(), because characters can overlap.
+    //Commands are applied later, so characters spawned below have to be added by hand.
+    let mut amount_of_characters = query_character.iter().count();
+
     let mut thread_rng = rand::rng();
 
     for _ in 0..droplets_to_spawn {
         //Hard safety net: never start a droplet if the maximum amount of characters has been reached
-        if *CHARACTERS_COUNTER.read().unwrap() >= MAXIMUM_AMOUNT_OF_CHARACTERS as u64 {
+        if amount_of_characters >= MAXIMUM_AMOUNT_OF_CHARACTERS as usize {
             //Don't build up a backlog while at the cap
             accumulator.0 = 0.0;
             return;
         }
 
         let Some((column_index, row_index)) =
-            get_coordinates_of_a_free_cell(&occupied_cells, amount_of_rows, &mut thread_rng)
+            get_coordinates_of_a_free_cell(&occupied_cells, grid.amount_of_rows, &mut thread_rng)
         else {
             return;
         };
@@ -216,24 +222,24 @@ fn spawn_droplet(
         let length_deviation = thread_rng.random_range(-DROPLETS_LENGTH_DEVIATION..DROPLETS_LENGTH_DEVIATION);
         let length_of_the_droplet = ROUGH_LENGTH_OF_A_DROPLET + length_deviation;
 
-        spawn_character(&mut commands, &font_settings, column_index, row_index, length_of_the_droplet as u8);
+        spawn_character(&mut commands, &grid, &font_settings, column_index, row_index, length_of_the_droplet as u8);
+        amount_of_characters += 1;
     }
 }
 
 fn move_droplets(
     mut commands: Commands,
+    grid: Res<Grid>,
     font_settings: Res<FontSettings>,
     mut droplets_query: Query<(&mut Character, &mut TextColor)>,
 ) {
-    let amount_of_rows = *AMOUNT_OF_ROWS.read().unwrap();
-
     for (mut character, mut text_color) in droplets_query.iter_mut() {
         if !character.is_in_the_trail {
             let next_row = character.row + 1;
 
             //Characters below the window would be invisible but still count towards the maximum
-            if character.remaining_spawns > 0 && next_row < amount_of_rows {
-                spawn_character(&mut commands, &font_settings, character.column, next_row, character.remaining_spawns - 1);
+            if character.remaining_spawns > 0 && next_row < grid.amount_of_rows {
+                spawn_character(&mut commands, &grid, &font_settings, character.column, next_row, character.remaining_spawns - 1);
                 character.remaining_spawns -= 1;
             }
 
@@ -254,8 +260,6 @@ fn fade_droplets(
         if character.is_in_the_trail {
             if text_color.0.is_fully_transparent() {
                 commands.entity(entity).despawn();
-
-                decrease_characters_counter_by_one();
             } else {
                 let current_opacity = text_color.0.alpha();
 
@@ -267,6 +271,7 @@ fn fade_droplets(
 
 fn spawn_character(
     commands: &mut Commands,
+    grid: &Grid,
     font_settings: &FontSettings,
     column: u16,
     row: u16,
@@ -281,7 +286,7 @@ fn spawn_character(
         },
         TextColor(HEAD_COLOR),
         Transform {
-            translation: Vec3::new(translate_column_to_x(column),translate_row_to_y(row), 0.0),
+            translation: Vec3::new(grid.translate_column_to_x(column), grid.translate_row_to_y(row), 0.0),
             scale: Vec3::new(-1.0, 1.0, 1.0),
             ..Default::default()
         },
@@ -292,30 +297,12 @@ fn spawn_character(
             remaining_spawns: remaining_spawns,
         },
     ));
-
-    increase_characters_counter_by_one();
-}
-
-fn increase_characters_counter_by_one() {
-    //Always count every spawned character. The cap is enforced in spawn_droplet only;
-    //clamping here made the counter drift below the real amount of entities.
-    *CHARACTERS_COUNTER.write().unwrap() += 1;
-}
-
-fn decrease_characters_counter_by_one() {
-    let mut counter = CHARACTERS_COUNTER.write().unwrap();
-
-    if *counter > 0 {
-        *counter -= 1;
-    }
 }
 
 fn despawn_droplets(mut commands: Commands, query: Query<Entity, With<Character>>) {
     for entity in query.iter() {
         commands.entity(entity).despawn();
     }
-
-    *CHARACTERS_COUNTER.write().unwrap() = 0;
 }
 
 fn get_coordinates_of_a_free_cell(
@@ -331,16 +318,6 @@ fn get_coordinates_of_a_free_cell(
         );
         (!occupied_cells.contains(&cell)).then_some(cell)
     })
-}
-
-fn translate_column_to_x(column: u16) -> f32 {
-    let cell_dimension = *CELL_DIMENSION.read().unwrap();
-    column as f32 * cell_dimension - *WINDOW_WIDTH.read().unwrap() / 2.0 + cell_dimension / 2.0
-}
-
-fn translate_row_to_y(row: u16) -> f32 {
-    let cell_dimension = *CELL_DIMENSION.read().unwrap();
-    *WINDOW_HEIGHT.read().unwrap() / 2.0 - row as f32 * cell_dimension - cell_dimension / 2.0
 }
 
 fn get_random_char() -> char {
