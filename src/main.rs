@@ -28,8 +28,9 @@ const FREE_CELL_SEARCH_ATTEMPTS: u32 = 50;
 const HEAD_COLOR: Color = Color::srgba(0.8, 1.0, 0.8, 1.0);
 const TRAIL_COLOR: Color = Color::srgba(0.0, 1.0, 0.0, 1.0);
 
-static WINDOW_WIDTH: Lazy<Arc<RwLock<u32>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
-static WINDOW_HEIGHT: Lazy<Arc<RwLock<u32>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
+//Window size in logical pixels, the same unit the 2D camera uses
+static WINDOW_WIDTH: Lazy<Arc<RwLock<f32>>> = Lazy::new(|| Arc::new(RwLock::new(0.0)));
+static WINDOW_HEIGHT: Lazy<Arc<RwLock<f32>>> = Lazy::new(|| Arc::new(RwLock::new(0.0)));
 static CELL_DIMENSION: Lazy<Arc<RwLock<f32>>> = Lazy::new(|| Arc::new(RwLock::new(0.0)));
 static AMOUNT_OF_ROWS: Lazy<Arc<RwLock<u16>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
 static CHARACTERS_COUNTER: Lazy<Arc<RwLock<u64>>> = Lazy::new(|| Arc::new(RwLock::new(0)));
@@ -91,10 +92,10 @@ fn setup(
 }
 
 fn reset_screen(commands: Commands, droplets_query: Query<Entity, With<Character>>, font_settings: &mut FontSettings) {
-    let cell_dimension = *WINDOW_WIDTH.read().unwrap() as f32 / AMOUNT_OF_COLUMNS as f32;
+    let cell_dimension = *WINDOW_WIDTH.read().unwrap() / AMOUNT_OF_COLUMNS as f32;
 
     *CELL_DIMENSION.write().unwrap() = cell_dimension;
-    *AMOUNT_OF_ROWS.write().unwrap() = (*WINDOW_HEIGHT.read().unwrap() as f32 / cell_dimension) as u16;
+    *AMOUNT_OF_ROWS.write().unwrap() = (*WINDOW_HEIGHT.read().unwrap() / cell_dimension) as u16;
     font_settings.font_size = cell_dimension;
 
     despawn_droplets(commands,droplets_query);
@@ -117,8 +118,8 @@ fn apply_window_size(
     droplets_query: Query<Entity, With<Character>>,
     font_settings: &mut FontSettings,
 ) {
-    let width = window.physical_width();
-    let height = window.physical_height();
+    let width = window.width();
+    let height = window.height();
     let mut size_changed = false;
 
     if width != *WINDOW_WIDTH.read().unwrap() {
@@ -328,12 +329,12 @@ fn get_coordinates_of_a_free_cell(
 
 fn translate_column_to_x(column: u16) -> f32 {
     let cell_dimension = *CELL_DIMENSION.read().unwrap();
-    column as f32 * cell_dimension - *WINDOW_WIDTH.read().unwrap() as f32 / 2.0 + cell_dimension / 2.0
+    column as f32 * cell_dimension - *WINDOW_WIDTH.read().unwrap() / 2.0 + cell_dimension / 2.0
 }
 
 fn translate_row_to_y(row: u16) -> f32 {
     let cell_dimension = *CELL_DIMENSION.read().unwrap();
-    *WINDOW_HEIGHT.read().unwrap() as f32 / 2.0 - row as f32 * cell_dimension - cell_dimension / 2.0
+    *WINDOW_HEIGHT.read().unwrap() / 2.0 - row as f32 * cell_dimension - cell_dimension / 2.0
 }
 
 fn get_random_char() -> char {
