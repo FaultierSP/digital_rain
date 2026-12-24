@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::time::Duration;
-use rand::RngExt; // verify: rand 0.10 renamed the old `Rng` extension trait to `RngExt`
+use rand::RngExt;
 use bevy::prelude::*;
 use bevy::color::Alpha;
 use bevy::window::{PrimaryWindow,WindowMode,MonitorSelection,Window,WindowResolution,WindowPlugin};
@@ -65,7 +65,7 @@ impl Grid {
 #[derive(Resource, Default)]
 struct SpawnAccumulator(f32);
 
-//Replaces the former static TEXT_STYLE. The font size follows the cell dimension.
+//The font size follows the cell dimension
 #[derive(Resource, Default)]
 struct FontSettings {
     font: Handle<Font>,
@@ -106,7 +106,6 @@ fn setup(
     commands.spawn(Camera2d);
 
     font_settings.font = asset_server.load(FONT_FILE);
-    font_settings.font_size = 100.0;
 
     apply_window_size(&window, commands, droplets_query, &mut grid, &mut font_settings);
 }
