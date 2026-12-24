@@ -95,7 +95,8 @@ fn reset_screen(commands: Commands, droplets_query: Query<Entity, With<Character
     let cell_dimension = *WINDOW_WIDTH.read().unwrap() / AMOUNT_OF_COLUMNS as f32;
 
     *CELL_DIMENSION.write().unwrap() = cell_dimension;
-    *AMOUNT_OF_ROWS.write().unwrap() = (*WINDOW_HEIGHT.read().unwrap() / cell_dimension) as u16;
+    //Rounded up so that a partially visible last row is filled as well
+    *AMOUNT_OF_ROWS.write().unwrap() = (*WINDOW_HEIGHT.read().unwrap() / cell_dimension).ceil() as u16;
     font_settings.font_size = cell_dimension;
 
     despawn_droplets(commands,droplets_query);
@@ -224,11 +225,16 @@ fn move_droplets(
     font_settings: Res<FontSettings>,
     mut droplets_query: Query<(&mut Character, &mut TextColor)>,
 ) {
+    let amount_of_rows = *AMOUNT_OF_ROWS.read().unwrap();
+
     for (mut character, mut text_color) in droplets_query.iter_mut() {
         if !character.is_in_the_trail {
-            if character.remaining_spawns>0 {
-                spawn_character(&mut commands, &font_settings, character.column, character.row + 1,character.remaining_spawns-1);
-                character.remaining_spawns = character.remaining_spawns - 1;
+            let next_row = character.row + 1;
+
+            //Characters below the window would be invisible but still count towards the maximum
+            if character.remaining_spawns > 0 && next_row < amount_of_rows {
+                spawn_character(&mut commands, &font_settings, character.column, next_row, character.remaining_spawns - 1);
+                character.remaining_spawns -= 1;
             }
 
             character.is_in_the_trail = true;
