@@ -333,7 +333,7 @@ fn translate_column_to_x(column: u16) -> f32 {
 
 fn translate_row_to_y(row: u16) -> f32 {
     let cell_dimension = *CELL_DIMENSION.read().unwrap();
-    *WINDOW_HEIGHT.read().unwrap() as f32 / 2.0 - row as f32 * cell_dimension + cell_dimension / 2.0
+    *WINDOW_HEIGHT.read().unwrap() as f32 / 2.0 - row as f32 * cell_dimension - cell_dimension / 2.0
 }
 
 fn get_random_char() -> char {
