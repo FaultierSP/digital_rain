@@ -1,3 +1,6 @@
+> [!NOTE]
+> Project moved to [Pushin.eu](https://pushin.eu/faultiersp/digital_rain)
+
 # Digital rain
 ![](digital_rain.gif)
 
